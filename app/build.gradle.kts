@@ -9,14 +9,14 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.melodia.player"
+        applicationId = "com.simplefy.player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
     }
 
-    // Keystore dibuat oleh GitHub Actions (atau dari secret KEYSTORE_B64), tidak disimpan di repo.
+    // Keystore dibuat oleh GitHub Actions (disimpan di cache), atau dari secret KEYSTORE_B64; tidak disimpan di repo.
     signingConfigs {
         create("release") {
             storeFile = file("melodia-release.jks")

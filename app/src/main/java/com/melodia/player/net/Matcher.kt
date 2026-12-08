@@ -172,8 +172,11 @@ object Matcher {
         return null
     }
 
-    /** Cari kandidat terbaik. Blocking – panggil dari thread IO. */
-    fun match(src: SourceTrack): ImportItem {
+    /**
+     * Cari kandidat terbaik. Blocking – panggil dari thread IO.
+     * [stopAt]: berhenti mencari begitu skor sudah setinggi ini (tangga lagu tanpa durasi memakai nilai lebih rendah).
+     */
+    fun match(src: SourceTrack, stopAt: Double = 0.88): ImportItem {
         src.direct?.let { return ImportItem(src, it, 1.0, MatchStatus.EXACT) }
 
         val artists = src.artists()
@@ -183,6 +186,7 @@ object Matcher {
         val plans: List<Pair<String, String>> = buildList {
             add("${src.title} $a1".trim() to YtApi.SONGS)
             add("$a1 $core".trim() to YtApi.SONGS)
+            add("${src.title} $a1".trim() to YtApi.VIDEOS) // versi khusus (remix/live) sering hanya ada sebagai video
             add("$core $a1 official audio".trim() to YtApi.VIDEOS)
             if (src.fuzzyOrder) add("${src.artist} ${src.title}".trim() to YtApi.SONGS)
         }
@@ -200,7 +204,7 @@ object Matcher {
                 if (filter == YtApi.SONGS) s += 0.03 // versi audio resmi YouTube Music lebih disukai
                 if (s > bestScore) { bestScore = s; best = c }
             }
-            if (bestScore >= 0.88) break
+            if (bestScore >= stopAt) break
         }
         val st = status(bestScore)
         val failed = best == null && failures > 0

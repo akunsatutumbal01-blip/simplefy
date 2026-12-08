@@ -6,12 +6,16 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.URLEncoder
 
-/** Deezer: API publik tanpa kunci. Dipakai untuk tangga lagu (beranda) dan impor playlist/album. */
+data class ArtistItem(val name: String, val picture: String?)
+
+/** Deezer: API publik tanpa kunci. Dipakai untuk tangga lagu, artis populer, dan impor playlist/album. */
 object Deezer {
     private const val API = "https://api.deezer.com"
     private const val WORLD = 3155776842L // playlist resmi "Top Worldwide"
 
     private val link = Regex("deezer\\.com/(?:[a-z]{2}(?:-[a-z]{2})?/)?(playlist|album)/(\\d+)", RegexOption.IGNORE_CASE)
+
+    @Volatile private var genreIds: Map<String, Long>? = null
 
     fun isDeezer(s: String) = s.contains("deezer", true)
 
@@ -63,6 +67,35 @@ object Deezer {
         if (tracks.isEmpty()) tracks = parse(get("/chart/0/tracks?limit=50").optJSONArray("data") ?: JSONArray())
         if (tracks.isEmpty()) throw IOException("Tangga lagu kosong")
         return RawList("Top", origin, tracks)
+    }
+
+    private fun genreId(name: String): Long? {
+        val known = genreIds ?: run {
+            val data = get("/genre").optJSONArray("data") ?: JSONArray()
+            (0 until data.length()).associate { i ->
+                val g = data.getJSONObject(i)
+                g.optString("name").lowercase() to g.optLong("id")
+            }.also { genreIds = it }
+        }
+        return known[name.lowercase()]
+    }
+
+    /** Tangga lagu per genre (nama genre Deezer, mis. "Pop", "Rap/Hip Hop"). */
+    fun genreChart(genre: String, limit: Int): List<SourceTrack> {
+        val id = genreId(genre) ?: throw IOException("Genre tidak ditemukan: $genre")
+        return parse(get("/chart/$id/tracks?limit=$limit").optJSONArray("data") ?: JSONArray())
+    }
+
+    /** Artis terpopuler dunia. */
+    fun topArtists(limit: Int): List<ArtistItem> {
+        val data = get("/chart/0/artists?limit=$limit").optJSONArray("data") ?: return emptyList()
+        return (0 until data.length()).mapNotNull { i ->
+            val o = data.optJSONObject(i) ?: return@mapNotNull null
+            val name = o.optString("name")
+            if (name.isBlank()) return@mapNotNull null
+            val pic = o.optString("picture_big").ifBlank { o.optString("picture_medium") }.ifBlank { null }
+            ArtistItem(name, pic)
+        }
     }
 
     /** Impor playlist/album Deezer dari tautan (termasuk tautan pendek). */
