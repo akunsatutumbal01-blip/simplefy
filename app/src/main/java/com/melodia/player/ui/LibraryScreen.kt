@@ -51,14 +51,14 @@ fun LibraryScreen(vm: MainViewModel, openPlaylistId: String?, onOpenPlaylist: (S
             itemsIndexed(titles) { i, t -> Pill(t, tab == i, { tab = i }) }
         }
         when (tab) {
-            0 -> PlaylistsTab(vm, onOpenPlaylist)
+            0 -> PlaylistsTab(onOpenPlaylist)
             1 -> {
                 val liked by Library.liked.collectAsState()
-                TrackList(vm, liked, "Belum ada favorit", "Pilih menu ⋮ pada lagu lalu 'Tambah ke favorit'.", Icons.Rounded.FavoriteBorder)
+                TrackList(vm, liked, "Belum ada favorit", Icons.Rounded.FavoriteBorder)
             }
             2 -> {
                 val dl by Library.downloads.collectAsState()
-                TrackList(vm, dl, "Belum ada unduhan", "Unduh lagu agar bisa diputar tanpa internet.", Icons.Rounded.FileDownload, showDownload = false)
+                TrackList(vm, dl, "Belum ada unduhan", Icons.Rounded.FileDownload, showDownload = false)
             }
             3 -> {
                 val history by Library.history.collectAsState()
@@ -68,7 +68,7 @@ fun LibraryScreen(vm: MainViewModel, openPlaylistId: String?, onOpenPlaylist: (S
                             Text("Hapus riwayat", color = TextLo)
                         }
                     }
-                    TrackList(vm, history.map { it.track }, "Belum ada riwayat", "Lagu yang kamu putar akan muncul di sini.", Icons.Rounded.History, showDownload = false)
+                    TrackList(vm, history.map { it.track }, "Belum ada riwayat", Icons.Rounded.History, showDownload = false)
                 }
             }
             else -> LocalTab(vm)
@@ -78,10 +78,10 @@ fun LibraryScreen(vm: MainViewModel, openPlaylistId: String?, onOpenPlaylist: (S
 
 @Composable
 private fun TrackList(
-    vm: MainViewModel, tracks: List<Track>, emptyTitle: String, emptyMsg: String,
+    vm: MainViewModel, tracks: List<Track>, emptyTitle: String,
     icon: ImageVector, showDownload: Boolean = true,
 ) {
-    if (tracks.isEmpty()) { EmptyState(icon, emptyTitle, emptyMsg); return }
+    if (tracks.isEmpty()) { EmptyState(icon, emptyTitle); return }
     LazyColumn(Modifier.fillMaxSize()) {
         item { PlayAllRow(tracks, vm, showDownload) }
         itemsIndexed(tracks, key = { _, t -> t.id }) { i, t -> TrackRow(t, vm, onClick = { vm.player.play(tracks, i) }) }
@@ -89,7 +89,7 @@ private fun TrackList(
 }
 
 @Composable
-private fun PlaylistsTab(vm: MainViewModel, onOpen: (String?) -> Unit) {
+private fun PlaylistsTab(onOpen: (String?) -> Unit) {
     val playlists by Library.playlists.collectAsState()
     var creating by remember { mutableStateOf(false) }
     if (creating) TextInputDialog("Playlist baru", confirm = "Buat", onDismiss = { creating = false }) {
@@ -106,12 +106,6 @@ private fun PlaylistsTab(vm: MainViewModel, onOpen: (String?) -> Unit) {
                 Text("Buat playlist baru", style = MaterialTheme.typography.bodyLarge)
             }
         }
-        if (playlists.isEmpty()) item {
-            Text(
-                "Belum ada playlist. Buat sendiri, atau impor dari Spotify / Deezer / YouTube Music lewat tab Impor.",
-                color = TextLo, modifier = Modifier.padding(16.dp),
-            )
-        }
         itemsIndexed(playlists, key = { _, p -> p.id }) { _, p ->
             Row(Modifier.fillMaxWidth().clickable { onOpen(p.id) }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Art(p.tracks.firstOrNull()?.let { Library.artwork(it) }, 52.dp)
@@ -119,7 +113,7 @@ private fun PlaylistsTab(vm: MainViewModel, onOpen: (String?) -> Unit) {
                 Column(Modifier.weight(1f)) {
                     Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
                     Text(
-                        "${p.tracks.size} lagu" + (p.source?.let { " • dari $it" } ?: ""),
+                        "${p.tracks.size} lagu" + (p.source?.let { " • $it" } ?: ""),
                         color = TextLo, style = MaterialTheme.typography.bodySmall,
                     )
                 }
@@ -164,7 +158,7 @@ private fun PlaylistDetail(vm: MainViewModel, id: String, onBack: () -> Unit) {
             }
         }
         if (p.tracks.isEmpty()) {
-            EmptyState(Icons.AutoMirrored.Rounded.QueueMusic, "Playlist kosong", "Tambahkan lagu lewat menu ⋮ pada lagu mana pun.")
+            EmptyState(Icons.AutoMirrored.Rounded.QueueMusic, "Playlist kosong")
         } else LazyColumn(Modifier.fillMaxSize()) {
             item { PlayAllRow(p.tracks, vm) }
             itemsIndexed(p.tracks, key = { _, t -> t.id }) { i, t ->
@@ -185,12 +179,9 @@ private fun LocalTab(vm: MainViewModel) {
 
     if (!granted) {
         Column(Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-            Icon(Icons.Rounded.PhoneAndroid, null, tint = Accent, modifier = Modifier.size(52.dp))
-            Spacer(Modifier.size(12.dp))
-            Text("Musik di perangkat", style = MaterialTheme.typography.titleMedium)
-            Text("Izinkan akses agar lagu MP3/M4A di HP bisa diputar.", color = TextLo)
+            Icon(Icons.Rounded.PhoneAndroid, null, tint = TextLo, modifier = Modifier.size(48.dp))
             Spacer(Modifier.size(16.dp))
-            Button(onClick = { launcher.launch(perm) }) { Text("Izinkan akses") }
+            Button(onClick = { launcher.launch(perm) }) { Text("Izinkan akses musik") }
         }
-    } else TrackList(vm, tracks, "Tidak ada musik", "Tidak ditemukan file musik di perangkat.", Icons.Rounded.PhoneAndroid, showDownload = false)
+    } else TrackList(vm, tracks, "Tidak ada musik di perangkat", Icons.Rounded.PhoneAndroid, showDownload = false)
 }

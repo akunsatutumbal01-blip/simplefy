@@ -30,34 +30,61 @@ jobs:
         with:
           gradle-version: 8.9
 
-      - name: Signing key
+      # Kunci penandatanganan disimpan di cache Actions agar build berikutnya bisa memperbarui aplikasi tanpa uninstall.
+      - name: Restore signing key
+        id: key
+        uses: actions/cache@v4
+        with:
+          path: app/melodia-release.jks
+          key: signing-key-v1
+
+      - name: Create signing key
+        if: steps.key.outputs.cache-hit != 'true'
         env:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
         run: |
           if [ -n "$KEYSTORE_B64" ]; then
             echo "$KEYSTORE_B64" | base64 -d > app/melodia-release.jks
           else
-            keytool -genkeypair -keystore app/melodia-release.jks -alias melodia -keyalg RSA -keysize 2048 -validity 10000 -storepass melodia123 -keypass melodia123 -dname "CN=Melodia"
+            keytool -genkeypair -keystore app/melodia-release.jks -alias melodia -keyalg RSA -keysize 2048 -validity 10000 -storepass melodia123 -keypass melodia123 -dname "CN=simplefy"
           fi
 
       - name: Build release APK
-        run: gradle assembleRelease --no-daemon --console=plain
+        shell: bash
+        run: gradle assembleRelease --no-daemon --console=plain 2>&1 | tee build.log
 
       - name: Rename APK
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk dist/Melodia.apk
+          cp app/build/outputs/apk/release/app-release.apk dist/simplefy.apk
 
       - name: Upload APK (Artifacts)
         uses: actions/upload-artifact@v4
         with:
-          name: Melodia-APK
-          path: dist/Melodia.apk
+          name: simplefy-APK
+          path: dist/simplefy.apk
 
       - name: Publish to Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: Melodia build ${{ github.run_number }}
-          body: "APK Melodia otomatis dari GitHub Actions."
-          files: dist/Melodia.apk
+          name: simplefy build ${{ github.run_number }}
+          body: "APK simplefy otomatis dari GitHub Actions."
+          files: dist/simplefy.apk
+
+      - name: Laporan build (sementara)
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "sha=$GITHUB_SHA status=${{ job.status }}"
+            if [ -f build.log ]; then grep -E "^e: |error:|What went wrong|Execution failed" -A2 build.log | head -150 || true; fi
+          } > /tmp/report.txt
+          git config user.name ci
+          git config user.email ci@users.noreply.github.com
+          git checkout --orphan ci-log
+          git rm -rf --quiet .
+          cp /tmp/report.txt report.txt
+          git add report.txt
+          git commit --quiet -m "report $GITHUB_SHA"
+          git push --force origin ci-log

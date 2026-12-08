@@ -5,6 +5,8 @@ package com.melodia.player.ui
 import android.os.Build
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -21,11 +23,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import coil.compose.AsyncImage
@@ -41,6 +46,7 @@ import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /** Pemutar mini mengambang di atas bilah navigasi, diwarnai sampul lagu. */
 @Composable
@@ -81,6 +87,38 @@ fun MiniPlayer(vm: MainViewModel, tint: Color, onOpen: () -> Unit) {
 }
 
 private fun fmtClock(ms: Long): String = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(ms))
+
+/** Penggeser posisi tipis: trek 4dp dan bulatan kecil. [onChange] saat disentuh/digeser, [onDone] saat dilepas. */
+@Composable
+private fun SeekBar(value: Float, onChange: (Float) -> Unit, onDone: () -> Unit) {
+    var w by remember { mutableFloatStateOf(1f) }
+    val v = value.coerceIn(0f, 1f)
+    Box(
+        Modifier.fillMaxWidth().height(32.dp)
+            .onSizeChanged { w = it.width.toFloat().coerceAtLeast(1f) }
+            .pointerInput(Unit) {
+                detectTapGestures { o -> onChange((o.x / w).coerceIn(0f, 1f)); onDone() }
+            }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { o -> onChange((o.x / w).coerceIn(0f, 1f)) },
+                    onDragEnd = { onDone() },
+                    onDragCancel = { onDone() },
+                ) { change, _ ->
+                    change.consume()
+                    onChange((change.position.x / w).coerceIn(0f, 1f))
+                }
+            },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.25f)))
+        Box(Modifier.fillMaxWidth(v).height(4.dp).clip(CircleShape).background(Color.White))
+        Box(
+            Modifier.offset { IntOffset((v * w - 7.dp.toPx()).roundToInt(), 0) }
+                .size(14.dp).clip(CircleShape).background(Color.White),
+        )
+    }
+}
 
 /** Pemutar layar penuh: latar sampul buram, kontrol, antrean, lirik, timer tidur. */
 @Composable
@@ -135,7 +173,8 @@ fun FullPlayer(vm: MainViewModel, onClose: () -> Unit) {
         dismissButton = { TextButton(onClick = { sleepDialog = false }) { Text("Tutup") } },
     )
 
-    Box(Modifier.fillMaxSize().background(Bg)) {
+    // pointerInput menahan sentuhan agar tidak tembus ke layar di bawah pemutar
+    Box(Modifier.fillMaxSize().background(Bg).pointerInput(Unit) { detectTapGestures { } }) {
         if (Build.VERSION.SDK_INT >= 31 && art != null) {
             AsyncImage(
                 model = art, contentDescription = null, contentScale = ContentScale.Crop,
@@ -183,10 +222,11 @@ fun FullPlayer(vm: MainViewModel, onClose: () -> Unit) {
                 }
             }
 
-            Slider(
+            Spacer(Modifier.height(4.dp))
+            SeekBar(
                 value = drag ?: if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f,
-                onValueChange = { drag = it },
-                onValueChangeFinished = {
+                onChange = { drag = it },
+                onDone = {
                     drag?.let { v ->
                         val ms = (v * dur).toLong()
                         vm.player.seekTo(ms)
@@ -194,7 +234,6 @@ fun FullPlayer(vm: MainViewModel, onClose: () -> Unit) {
                     }
                     drag = null
                 },
-                colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color.White.copy(alpha = 0.25f)),
             )
             Row(Modifier.fillMaxWidth()) {
                 val shown = drag?.let { (it * dur).toLong() } ?: pos
@@ -228,7 +267,6 @@ fun FullPlayer(vm: MainViewModel, onClose: () -> Unit) {
                     sleepEnd?.let { "Tidur ${fmtClock(it)}" } ?: "Timer tidur",
                     sleepEnd != null, { sleepDialog = true }, icon = Icons.Rounded.Bedtime,
                 )
-                if (!t.isLocal) Pill("Radio", false, { vm.startRadio(t) }, icon = Icons.Rounded.Radio)
                 if (!t.isLocal) Pill("Bagikan", false, { shareTrack(ctx, t) }, icon = Icons.Rounded.Share)
             }
         }
@@ -267,7 +305,7 @@ private fun LyricsPanel(t: Track, pos: Long) {
     if (!done) {
         CircularProgressIndicator(color = Accent)
     } else if (lyr == null) {
-        Text("Lirik tidak ditemukan untuk lagu ini", color = TextLo)
+        Text("Lirik tidak ditemukan", color = TextLo)
     } else {
         val state = rememberLazyListState()
         val active = if (lyr.synced) lyr.lines.indexOfLast { it.ms <= pos + 300 } else -1

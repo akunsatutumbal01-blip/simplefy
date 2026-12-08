@@ -56,60 +56,36 @@ private fun ImportForm(vm: MainViewModel) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) vm.importFromFile(uri) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-        Text("Impor playlist", style = MaterialTheme.typography.headlineMedium)
-        Text(
-            "Pindahkan playlist dari Spotify, Deezer, atau YouTube Music ke Melodia. Setiap lagu dicocokkan ke YouTube Music berdasarkan judul, artis, durasi, dan versinya agar akurat.",
-            color = TextLo, modifier = Modifier.padding(top = 4.dp, bottom = 16.dp),
-        )
-
-        OutlinedTextField(
+        Text("Impor", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(top = 12.dp, bottom = 16.dp))
+        TextField(
             value = input, onValueChange = { input = it },
-            label = { Text("Tautan playlist atau daftar lagu") },
-            placeholder = { Text("https://open.spotify.com/playlist/…\nhttps://www.deezer.com/playlist/…\nhttps://music.youtube.com/playlist?list=…") },
-            minLines = 3, maxLines = 8, modifier = Modifier.fillMaxWidth(),
+            placeholder = { Text("Tempel tautan Spotify, Deezer, atau YouTube Music", color = TextLo) },
+            minLines = 3, maxLines = 8,
+            shape = RoundedCornerShape(20.dp),
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = Color.White.copy(alpha = 0.10f),
+                unfocusedContainerColor = Color.White.copy(alpha = 0.07f),
+                focusedIndicatorColor = Color.Transparent,
+                unfocusedIndicatorColor = Color.Transparent,
+                disabledIndicatorColor = Color.Transparent,
+                cursorColor = Accent,
+            ),
+            modifier = Modifier.fillMaxWidth(),
         )
-        Spacer(Modifier.height(12.dp))
-        Button(onClick = { vm.importFromInput(input) }, enabled = input.isNotBlank(), modifier = Modifier.fillMaxWidth().height(50.dp)) {
-            Text("Impor & cocokkan")
-        }
-        Spacer(Modifier.height(8.dp))
-        OutlinedButton(
-            onClick = { picker.launch(arrayOf("text/*", "text/csv", "application/csv", "application/vnd.ms-excel", "application/octet-stream")) },
-            modifier = Modifier.fillMaxWidth().height(50.dp),
-        ) {
-            Icon(Icons.Rounded.UploadFile, null); Spacer(Modifier.width(8.dp)); Text("Impor dari file CSV / TXT")
-        }
-
-        Spacer(Modifier.height(24.dp))
-        InfoCard(
-            "Spotify",
-            "Tempel tautan playlist/album/lagu Spotify yang bersifat publik. Untuk playlist sangat besar atau privat, ekspor ke CSV lewat exportify.net lalu impor filenya.",
-        )
-        Spacer(Modifier.height(10.dp))
-        InfoCard(
-            "Deezer",
-            "Tempel tautan playlist atau album Deezer yang publik. Seluruh isinya diambil lengkap beserta durasi, jadi pencocokannya presisi.",
-        )
-        Spacer(Modifier.height(10.dp))
-        InfoCard(
-            "YouTube Music",
-            "Tempel tautan playlist (music.youtube.com/playlist?list=…). Semua halaman diambil otomatis, tanpa pencocokan ulang karena ID videonya sudah pasti.",
-        )
-        Spacer(Modifier.height(10.dp))
-        InfoCard(
-            "Teks",
-            "Satu lagu per baris, format \"Artis - Judul\". Cocok untuk daftar dari catatan atau aplikasi lain.",
-        )
-        Spacer(Modifier.height(16.dp))
-    }
-}
-
-@Composable
-private fun InfoCard(title: String, body: String) {
-    Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(16.dp), 0.06f).padding(14.dp)) {
-        Text(title, style = MaterialTheme.typography.titleSmall, color = Accent)
+        Spacer(Modifier.height(14.dp))
+        Button(
+            onClick = { vm.importFromInput(input) }, enabled = input.isNotBlank(),
+            shape = RoundedCornerShape(26.dp), modifier = Modifier.fillMaxWidth().height(52.dp),
+        ) { Text("Impor") }
         Spacer(Modifier.height(4.dp))
-        Text(body, style = MaterialTheme.typography.bodySmall, color = TextLo)
+        TextButton(
+            onClick = { picker.launch(arrayOf("text/*", "text/csv", "application/csv", "application/vnd.ms-excel", "application/octet-stream")) },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Icon(Icons.Rounded.UploadFile, null, tint = Accent)
+            Spacer(Modifier.width(8.dp))
+            Text("Pilih file CSV / TXT", color = Accent)
+        }
     }
 }
 
@@ -164,15 +140,14 @@ private fun ReviewView(vm: MainViewModel, job: ImportJob, onSaved: (String) -> U
             }
             Row(Modifier.fillMaxWidth().clickable { includeUncertain = !includeUncertain }, verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(includeUncertain, { includeUncertain = it })
-                Text("Sertakan lagu yang 'ragu' (cek dulu di bawah)", style = MaterialTheme.typography.bodySmall)
+                Text("Sertakan yang ragu", style = MaterialTheme.typography.bodyMedium)
             }
             Row(Modifier.fillMaxWidth().clickable { downloadToo = !downloadToo }, verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(downloadToo, { downloadToo = it })
-                Text("Unduh semua untuk offline", style = MaterialTheme.typography.bodySmall)
+                Text("Unduh untuk offline", style = MaterialTheme.typography.bodyMedium)
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-        Text("Ketuk baris untuk memilih versi lain / mencari manual.", style = MaterialTheme.typography.labelSmall, color = TextLo, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
         LazyColumn(Modifier.weight(1f)) {
             itemsIndexed(job.items) { i, item -> ReviewRow(item) { fixing = i } }
         }
@@ -221,7 +196,7 @@ private fun ReviewRow(item: ImportItem, onClick: () -> Unit) {
                 )
             } else if (m == null) {
                 Text(
-                    if (item.failed) "Gagal mencari (jaringan) — ketuk untuk coba manual" else "Tidak ditemukan — ketuk untuk cari manual",
+                    if (item.failed) "Gagal mencari (jaringan)" else "Tidak ditemukan",
                     style = MaterialTheme.typography.labelSmall, color = color,
                 )
             }

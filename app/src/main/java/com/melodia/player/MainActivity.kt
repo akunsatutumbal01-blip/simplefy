@@ -3,6 +3,7 @@
 package com.melodia.player
 
 import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -14,10 +15,15 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -28,7 +34,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.melodia.player.data.Library
 import com.melodia.player.ui.AddToPlaylistDialog
 import com.melodia.player.ui.Accent
@@ -43,10 +51,12 @@ import com.melodia.player.ui.MainViewModel
 import com.melodia.player.ui.MelodiaTheme
 import com.melodia.player.ui.MiniPlayer
 import com.melodia.player.ui.SearchScreen
+import com.melodia.player.ui.SplashScreen
 import com.melodia.player.ui.Surface1
 import com.melodia.player.ui.TextHi
 import com.melodia.player.ui.TextLo
 import com.melodia.player.ui.rememberArtColor
+import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
@@ -69,18 +79,29 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun AppRoot(vm: MainViewModel) {
+    val ctx = LocalContext.current
     var tab by rememberSaveable { mutableIntStateOf(0) } // 0 Beranda, 1 Cari, 2 Perpustakaan, 3 Impor
     var openPlaylist by rememberSaveable { mutableStateOf<String?>(null) }
     var showPlayer by rememberSaveable { mutableStateOf(false) }
+    var splash by rememberSaveable { mutableStateOf(true) }
+    val homeList = rememberLazyListState() // posisi gulir Beranda bertahan saat pindah tab
     val addTracks by vm.addToPlaylistTracks.collectAsState()
     val playerUi by vm.player.ui.collectAsState()
     val imeVisible = WindowInsets.isImeVisible
     val tint = rememberArtColor(playerUi.track?.let { Library.artwork(it) })
 
-    // izin notifikasi (Android 13+) untuk kontrol pemutar & unduhan
-    val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    // layar pembuka 3 detik (2,7 dtk tampil + 0,3 dtk memudar); Beranda dimuat di belakangnya
     LaunchedEffect(Unit) {
-        if (Build.VERSION.SDK_INT >= 33) notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        delay(2700)
+        splash = false
+    }
+
+    // izin notifikasi (Android 13+) diminta setelah layar pembuka
+    val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    LaunchedEffect(splash) {
+        if (!splash && Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
     BackHandler(enabled = !showPlayer && tab != 0 && !(tab == 2 && openPlaylist != null)) { tab = 0 }
@@ -98,11 +119,13 @@ private fun AppRoot(vm: MainViewModel) {
         AppBackground(tint) {
             Column(Modifier.fillMaxSize().imePadding()) {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
-                    when (tab) {
-                        0 -> HomeScreen(vm) { q -> vm.search(q); tab = 1 }
-                        1 -> SearchScreen(vm)
-                        2 -> LibraryScreen(vm, openPlaylist) { openPlaylist = it }
-                        else -> ImportScreen(vm) { id -> openPlaylist = id; tab = 2 }
+                    Crossfade(targetState = tab, label = "tab") { t ->
+                        when (t) {
+                            0 -> HomeScreen(vm, homeList) { q -> vm.search(q, record = false); tab = 1 }
+                            1 -> SearchScreen(vm)
+                            2 -> LibraryScreen(vm, openPlaylist) { openPlaylist = it }
+                            else -> ImportScreen(vm) { id -> openPlaylist = id; tab = 2 }
+                        }
                     }
                 }
                 if (!imeVisible) {
@@ -119,6 +142,10 @@ private fun AppRoot(vm: MainViewModel) {
                 exit = slideOutVertically { it },
             ) {
                 FullPlayer(vm) { showPlayer = false }
+            }
+
+            AnimatedVisibility(visible = splash, enter = EnterTransition.None, exit = fadeOut(tween(300))) {
+                SplashScreen()
             }
         }
     }

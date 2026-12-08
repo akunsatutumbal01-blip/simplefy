@@ -36,9 +36,10 @@ fun SearchScreen(vm: MainViewModel) {
     var q by rememberSaveable { mutableStateOf(st.query) }
     val focus = LocalFocusManager.current
 
-    fun go(text: String) {
+    /** [record] = false untuk kategori jelajah agar riwayat hanya berisi ketikan sendiri. */
+    fun go(text: String, record: Boolean = true) {
         q = text
-        vm.search(text)
+        vm.search(text, false, record)
         focus.clearFocus()
     }
     LaunchedEffect(q) { vm.suggest(q) }
@@ -50,8 +51,8 @@ fun SearchScreen(vm: MainViewModel) {
         SearchField(q, { q = it }, { go(q) }, { q = ""; vm.search("") })
         when {
             typing -> SuggestionList(q, sug) { go(it) }
-            q.isBlank() && st.items.isEmpty() && !st.loading -> Idle(recents, { go(it) }, { Library.clearSearches() })
-            else -> Results(vm, st) { videos -> vm.search(st.query, videos) }
+            q.isBlank() && st.items.isEmpty() && !st.loading -> Idle(recents, { go(it) }, { go(it, false) }, { Library.clearSearches() })
+            else -> Results(vm, st) { videos -> vm.search(st.query, videos, false) }
         }
     }
 }
@@ -81,7 +82,7 @@ private fun SearchField(value: String, onChange: (String) -> Unit, onSearch: () 
 @Composable
 private fun SuggestionList(q: String, sug: List<String>, onPick: (String) -> Unit) {
     val typed = q.trim()
-    LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(top = 8.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp)) {
         item { SuggestionRow(typed, Icons.Rounded.Search, true, onPick) }
         items(sug.filterNot { it.equals(typed, ignoreCase = true) }) { s -> SuggestionRow(s, Icons.Rounded.Search, false, onPick) }
     }
@@ -104,14 +105,14 @@ private fun SuggestionRow(text: String, icon: ImageVector, bold: Boolean, onPick
 }
 
 @Composable
-private fun Idle(recents: List<String>, onPick: (String) -> Unit, onClear: () -> Unit) {
+private fun Idle(recents: List<String>, onPick: (String) -> Unit, onGenre: (String) -> Unit, onClear: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         if (recents.isNotEmpty()) {
             item { SectionHeader("Pencarian terakhir") { TextButton(onClick = onClear) { Text("Hapus", color = TextLo) } } }
             items(recents) { r -> SuggestionRow(r, Icons.Rounded.History, false, onPick) }
         }
         item { SectionHeader("Jelajahi") }
-        item { ExploreGrid(onPick) }
+        item { ExploreGrid(onGenre) }
     }
 }
 
@@ -150,7 +151,7 @@ private fun Results(vm: MainViewModel, st: SearchState, onFilter: (Boolean) -> U
             st.loading && st.items.isEmpty() ->
                 Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator(color = Accent) }
             st.items.isEmpty() ->
-                EmptyState(Icons.Rounded.Search, "Tidak ada hasil", st.error ?: "Coba kata kunci lain.")
+                EmptyState(Icons.Rounded.Search, "Tidak ada hasil", st.error ?: "")
             else -> LazyColumn(Modifier.fillMaxSize()) {
                 item { PlayAllRow(st.items, vm, showDownload = false) }
                 itemsIndexed(st.items) { i, t -> TrackRow(t, vm, onClick = { vm.player.play(st.items, i) }) }

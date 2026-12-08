@@ -13,8 +13,11 @@ import com.melodia.player.data.ImportJob
 import com.melodia.player.data.Library
 import com.melodia.player.data.LocalMusic
 import com.melodia.player.data.MatchStatus
+import com.melodia.player.data.SourceTrack
 import com.melodia.player.data.Track
 import com.melodia.player.download.DownloadCenter
+import com.melodia.player.net.AppleCharts
+import com.melodia.player.net.ArtistItem
 import com.melodia.player.net.Deezer
 import com.melodia.player.net.Importer
 import com.melodia.player.net.Matcher
@@ -44,6 +47,8 @@ data class SearchState(
     val videos: Boolean = false,
 )
 
+data class SimilarRow(val title: String, val tracks: List<Track>)
+
 data class HomeState(
     val popular: List<Track> = emptyList(),
     val popularLoading: Boolean = false,
@@ -51,8 +56,9 @@ data class HomeState(
     val global: Boolean = false,
     /** Nama negara tangga lagu yang tampil; kosong = dunia. */
     val region: String = "",
-    val similar: List<Track> = emptyList(),
-    val similarTitle: String = "",
+    val similar: List<SimilarRow> = emptyList(),
+    /** Naik tiap kali pengguna menyegarkan beranda, agar baris yang sedang tampil ikut dimuat ulang. */
+    val tick: Int = 0,
 )
 
 sealed interface ImportUi {
@@ -71,12 +77,14 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     private var searchJob: Job? = null
     private var sugJob: Job? = null
 
-    fun search(q: String, videos: Boolean = search.value.videos) {
+    /** [record] = simpan ke riwayat pencarian (tidak untuk kategori jelajah / ganti filter). */
+    fun search(q: String, videos: Boolean = false, record: Boolean = true) {
         val query = q.trim()
         searchJob?.cancel()
-        if (query.isEmpty()) { search.value = SearchState(videos = videos); return }
-        Library.addSearch(query)
-        val keep = if (search.value.query == query) search.value.items else emptyList()
+        if (query.isEmpty()) { search.value = SearchState(); return }
+        if (record) Library.addSearch(query)
+        val old = search.value
+        val keep = if (old.query == query && old.videos == videos) old.items else emptyList()
         search.value = SearchState(loading = true, query = query, items = keep, videos = videos)
         searchJob = viewModelScope.launch {
             val result = withContext(Dispatchers.IO) { runCatching { YtApi.searchTracks(query, videos) } }
@@ -111,17 +119,29 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     // ------------------------------------------------------------- beranda
     val home = MutableStateFlow(HomeState())
+    /** Baris genre (kunci -> lagu). Tidak ada kunci = belum dimuat; daftar kosong = gagal/tidak tersedia. */
+    val rows = MutableStateFlow<Map<String, List<Track>>>(emptyMap())
+    val topArtists = MutableStateFlow<List<ArtistItem>>(emptyList())
     private var popJob: Job? = null
     private var simJob: Job? = null
+    private val rowJobs = HashMap<String, Job>()
+    private val matchGate = Semaphore(4)
     private var homeAt = 0L
-    private var fellBack: String? = null // negara tanpa tangga lagu Deezer -> pakai dunia
 
     fun loadHome(force: Boolean = false) {
         val now = System.currentTimeMillis()
         if (!force && now - homeAt < 30 * 60_000L) return
         homeAt = now
+        if (force) {
+            rowJobs.values.forEach { it.cancel() }
+            rowJobs.clear()
+            rows.value = emptyMap()
+            topArtists.value = emptyList()
+            home.update { it.copy(tick = it.tick + 1) }
+        }
         loadPopular(force)
         loadSimilar()
+        loadArtists()
     }
 
     fun setGlobal(g: Boolean) {
@@ -129,50 +149,62 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         loadPopular(false)
     }
 
-    private fun regionName(): String? {
+    private fun regionCode(): String? {
         val tm = app.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
-        val cc = listOf(tm?.simCountryIso, tm?.networkCountryIso, Locale.getDefault().country)
-            .firstOrNull { it != null && it.length == 2 } ?: return null
-        return Locale("", cc).getDisplayCountry(Locale.ENGLISH).takeIf { it.isNotBlank() }
+        return listOf(tm?.simCountryIso, tm?.networkCountryIso, Locale.getDefault().country)
+            .firstOrNull { it != null && it.length == 2 }?.uppercase()
     }
 
-    private fun chartKey(region: String?) = "popular_" + (region ?: "world").lowercase().replace(' ', '_')
+    /** Lagu populer: Apple Music negara -> Deezer negara -> Deezer dunia. Pair(lagu, apakah tangga lagu negara). */
+    private fun chartSource(cc: String?): Pair<List<SourceTrack>, Boolean> {
+        if (cc == null) return Deezer.top(null).tracks to false
+        val apple = AppleCharts.mostPlayed(cc, 50)
+        if (apple.size >= 10) return apple to true
+        val raw = Deezer.top(Locale("", cc).getDisplayCountry(Locale.ENGLISH))
+        return raw.tracks to raw.origin.isNotBlank()
+    }
 
-    /** Tangga lagu Deezer (negara/dunia) -> dicocokkan ke YouTube Music; hanya yang yakin yang ditampilkan. */
+    /**
+     * Cocokkan daftar mentah ke YouTube Music secara berurutan; hanya yang yakin yang dipakai.
+     * [onPart] menerima awalan daftar yang sudah siap agar peringkat tidak melompat saat memuat.
+     */
+    private suspend fun matchChart(src: List<SourceTrack>, stopAt: Double, onPart: (List<Track>) -> Unit): List<Track> =
+        coroutineScope {
+            val out = arrayOfNulls<Track>(src.size)
+            val ready = BooleanArray(src.size)
+            src.mapIndexed { i, s ->
+                async(Dispatchers.IO) {
+                    matchGate.withPermit {
+                        val m = runCatching { Matcher.match(s, stopAt) }.getOrNull()
+                        if (m != null && (m.status == MatchStatus.CONFIDENT || m.status == MatchStatus.EXACT)) out[i] = m.match
+                    }
+                    ready[i] = true
+                    onPart(src.indices.takeWhile { ready[it] }.mapNotNull { out[it] }.distinctBy { it.id })
+                }
+            }.awaitAll()
+            out.filterNotNull().distinctBy { it.id }
+        }
+
     fun loadPopular(force: Boolean = false) {
         popJob?.cancel()
-        val wanted = if (home.value.global) null else regionName()
-        val region = if (wanted != null && wanted == fellBack) null else wanted
+        val cc = if (home.value.global) null else regionCode()
+        val shown = cc?.let { Locale("", it).getDisplayCountry(Locale("id")) }.orEmpty()
+        val key = "popular_" + (cc ?: "world").lowercase()
         popJob = viewModelScope.launch {
-            home.update { it.copy(popularLoading = true, popularFailed = false, popular = emptyList(), region = region.orEmpty()) }
-            val cached = if (force) null else Library.cacheRead(chartKey(region), 6 * 3_600_000L)
+            home.update { it.copy(popularLoading = true, popularFailed = false, popular = emptyList(), region = shown) }
+            val cached = if (force) null else Library.cacheRead(key, 6 * 3_600_000L)
             if (cached != null) {
                 home.update { it.copy(popular = cached, popularLoading = false) }
                 return@launch
             }
             try {
-                val raw = withContext(Dispatchers.IO) { Deezer.top(region) }
-                if (region != null && raw.origin.isBlank()) fellBack = region
-                home.update { it.copy(region = raw.origin) }
-                val src = raw.tracks.take(25)
-                val out = arrayOfNulls<Track>(src.size)
-                val gate = Semaphore(4)
-                coroutineScope {
-                    src.mapIndexed { i, s ->
-                        async(Dispatchers.IO) {
-                            gate.withPermit {
-                                val m = runCatching { Matcher.match(s) }.getOrNull()
-                                if (m != null && (m.status == MatchStatus.CONFIDENT || m.status == MatchStatus.EXACT)) out[i] = m.match
-                            }
-                            home.update { st -> st.copy(popular = out.filterNotNull().distinctBy { t -> t.id }) }
-                        }
-                    }.awaitAll()
-                }
-                val list = out.filterNotNull().distinctBy { it.id }
+                val (src, local) = withContext(Dispatchers.IO) { chartSource(cc) }
+                if (!local && cc != null) home.update { it.copy(region = "") }
+                val list = matchChart(src.take(25), 0.8) { part -> home.update { it.copy(popular = part) } }
                 if (list.isEmpty()) {
                     home.update { it.copy(popularLoading = false, popularFailed = true) }
                 } else {
-                    Library.cacheWrite(chartKey(raw.origin.ifBlank { null }), list)
+                    Library.cacheWrite(if (local || cc == null) key else "popular_world", list)
                     home.update { it.copy(popular = list, popularLoading = false) }
                 }
             } catch (e: CancellationException) {
@@ -183,6 +215,36 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Baris genre dimuat saat pertama kali tampil di layar (lazy), disimpan 12 jam. */
+    fun ensureGenre(key: String, genre: String, fresh: Boolean) {
+        if (rowJobs.containsKey(key)) return
+        rowJobs[key] = viewModelScope.launch {
+            val cacheKey = "genre_$key"
+            val cached = if (fresh) null else Library.cacheRead(cacheKey, 12 * 3_600_000L)
+            if (cached != null) {
+                rows.update { it + (key to cached) }
+                return@launch
+            }
+            val list = try {
+                val src = withContext(Dispatchers.IO) { Deezer.genreChart(genre, 15) }
+                matchChart(src, 0.88) { part -> if (part.isNotEmpty()) rows.update { it + (key to part) } }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                emptyList()
+            }
+            if (list.isNotEmpty()) Library.cacheWrite(cacheKey, list)
+            rows.update { it + (key to list) }
+        }
+    }
+
+    private fun loadArtists() {
+        if (topArtists.value.isNotEmpty()) return
+        viewModelScope.launch {
+            topArtists.value = withContext(Dispatchers.IO) { runCatching { Deezer.topArtists(20) }.getOrDefault(emptyList()) }
+        }
+    }
+
     /** Lagu yang paling sering diputar (lalu favorit) jadi bibit rekomendasi. */
     private fun recSeeds(): List<Track> {
         val top = Library.history.value.filter { !it.track.isLocal }.sortedByDescending { it.count }.take(3).map { it.track }
@@ -190,28 +252,24 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         return (top + likes).distinctBy { it.id }
     }
 
+    /** Sampai tiga baris "Karena kamu suka …", masing-masing dari satu bibit, tanpa lagu ganda. */
     private fun loadSimilar() {
         simJob?.cancel()
-        val seeds = recSeeds()
-        if (seeds.isEmpty()) {
-            home.update { it.copy(similar = emptyList(), similarTitle = "") }
-            return
-        }
-        val seed = seeds[((System.currentTimeMillis() / 3_600_000L) % seeds.size).toInt()]
+        val seeds = recSeeds().take(3)
+        home.update { it.copy(similar = emptyList()) }
+        if (seeds.isEmpty()) return
         simJob = viewModelScope.launch {
-            val key = "similar_${seed.id}"
-            val list = Library.cacheRead(key, 3 * 3_600_000L)
-                ?: withContext(Dispatchers.IO) { YtApi.similar(seed) }.also { if (it.isNotEmpty()) Library.cacheWrite(key, it) }
-            home.update { it.copy(similar = list, similarTitle = "Karena kamu suka ${seed.title}") }
-        }
-    }
-
-    /** Mulai radio dari satu lagu: lagu itu lalu lagu-lagu mirip. */
-    fun startRadio(t: Track) {
-        toast("Memuat radio…")
-        viewModelScope.launch {
-            val r = withContext(Dispatchers.IO) { YtApi.similar(t) }
-            if (r.isEmpty()) toast("Radio tidak tersedia") else player.play(listOf(t) + r)
+            val seen = HashSet<String>()
+            seeds.forEach { seen.add(it.id) }
+            for (seed in seeds) {
+                val key = "similar_${seed.id}"
+                val list = Library.cacheRead(key, 3 * 3_600_000L)
+                    ?: withContext(Dispatchers.IO) { YtApi.similar(seed) }.also { if (it.isNotEmpty()) Library.cacheWrite(key, it) }
+                val fresh = list.filter { seen.add(it.id) }
+                if (fresh.isNotEmpty()) {
+                    home.update { it.copy(similar = it.similar + SimilarRow("Karena kamu suka ${seed.title}", fresh)) }
+                }
+            }
         }
     }
 

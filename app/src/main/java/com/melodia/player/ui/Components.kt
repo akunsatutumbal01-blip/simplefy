@@ -7,7 +7,9 @@ import android.content.Intent
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -27,6 +29,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -101,27 +104,20 @@ fun SectionHeader(text: String, modifier: Modifier = Modifier, trailing: @Compos
 }
 
 @Composable
-fun EmptyState(icon: ImageVector, title: String, subtitle: String, modifier: Modifier = Modifier) {
+fun EmptyState(icon: ImageVector, title: String, subtitle: String = "", modifier: Modifier = Modifier) {
     Column(
         modifier.fillMaxSize().padding(32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Icon(icon, null, tint = Accent, modifier = Modifier.size(52.dp))
+        Icon(icon, null, tint = TextLo, modifier = Modifier.size(48.dp))
         Spacer(Modifier.size(12.dp))
         Text(title, style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.size(4.dp))
-        Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = TextLo)
+        if (subtitle.isNotBlank()) {
+            Spacer(Modifier.size(4.dp))
+            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = TextLo, textAlign = TextAlign.Center)
+        }
     }
-}
-
-@Composable
-fun Hint(text: String, modifier: Modifier = Modifier) {
-    Text(
-        text, color = TextLo, style = MaterialTheme.typography.bodyMedium,
-        modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
-            .glass(RoundedCornerShape(14.dp)).padding(14.dp),
-    )
 }
 
 /** Chip bulat: terpilih = solid aksen, lainnya = kaca. */
@@ -150,6 +146,26 @@ fun TrackCard(t: Track, size: Dp = 148.dp, onClick: () -> Unit) {
         Spacer(Modifier.height(8.dp))
         Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
         Text(t.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = TextLo)
+    }
+}
+
+/** Deretan artis berfoto bulat (nama -> model gambar). */
+@Composable
+fun ArtistRow(items: List<Pair<String, Any?>>, onClick: (String) -> Unit) {
+    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        itemsIndexed(items) { _, (name, picture) ->
+            Column(
+                Modifier.width(96.dp).clip(RoundedCornerShape(12.dp)).clickable { onClick(name) },
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                ArtFill(picture, Modifier.size(96.dp), 48.dp)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    name, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center,
+                )
+            }
+        }
     }
 }
 
@@ -212,7 +228,6 @@ fun TrackRow(
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 MenuItem("Putar berikutnya", Icons.Rounded.SkipNext) { menu = false; vm.player.playNext(track); vm.toast("Diputar berikutnya") }
                 MenuItem("Tambah ke antrean", Icons.AutoMirrored.Rounded.QueueMusic) { menu = false; vm.player.addToQueue(track); vm.toast("Ditambahkan ke antrean") }
-                if (!track.isLocal) MenuItem("Mulai radio", Icons.Rounded.Radio) { menu = false; vm.startRadio(track) }
                 MenuItem("Tambah ke playlist", Icons.AutoMirrored.Rounded.PlaylistAdd) { menu = false; vm.addToPlaylistTracks.value = listOf(track) }
                 MenuItem(if (isLiked) "Hapus dari favorit" else "Tambah ke favorit", if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder) {
                     menu = false; Library.toggleLike(track)

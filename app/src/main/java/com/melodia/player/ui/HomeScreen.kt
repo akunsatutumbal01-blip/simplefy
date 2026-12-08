@@ -5,6 +5,7 @@ package com.melodia.player.ui
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -13,6 +14,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
@@ -21,14 +23,31 @@ import com.melodia.player.data.Library
 import com.melodia.player.data.Track
 import java.util.Calendar
 
-/** Beranda: pintasan, baru diputar, tangga lagu populer, rekomendasi "mirip yang kamu dengar", dan jelajah. */
+/** Baris genre di beranda: kunci cache, judul, nama genre Deezer. */
+private class GenreRow(val key: String, val label: String, val deezer: String)
+
+private val genreRows = listOf(
+    GenreRow("pop", "Pop terpopuler", "Pop"),
+    GenreRow("hiphop", "Hip-Hop & Rap", "Rap/Hip Hop"),
+    GenreRow("rock", "Rock", "Rock"),
+    GenreRow("dance", "Dance", "Dance"),
+    GenreRow("rnb", "R&B", "R&B"),
+    GenreRow("electro", "Elektronik", "Electro"),
+    GenreRow("asia", "Musik Asia", "Asian Music"),
+    GenreRow("jazz", "Jazz", "Jazz"),
+)
+
+/** Beranda: pintasan, baru diputar, rekomendasi, tangga lagu, artis, dan genre populer. */
 @Composable
-fun HomeScreen(vm: MainViewModel, onExplore: (String) -> Unit) {
+fun HomeScreen(vm: MainViewModel, listState: LazyListState, onExplore: (String) -> Unit) {
     val home by vm.home.collectAsState()
+    val rows by vm.rows.collectAsState()
+    val artists by vm.topArtists.collectAsState()
     val history by Library.history.collectAsState()
     val liked by Library.liked.collectAsState()
     val downloads by Library.downloads.collectAsState()
     val playlists by Library.playlists.collectAsState()
+    var expanded by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) { vm.loadHome() }
 
     val hour = remember { Calendar.getInstance().get(Calendar.HOUR_OF_DAY) }
@@ -44,8 +63,20 @@ fun HomeScreen(vm: MainViewModel, onExplore: (String) -> Unit) {
         if (downloads.isNotEmpty()) add("Unduhan" to downloads)
         playlists.forEach { if (it.tracks.isNotEmpty()) add(it.name to it.tracks) }
     }.take(6)
+    val favArtists: List<Pair<String, Any?>> = remember(history) {
+        history.filter { it.track.artist.isNotBlank() }
+            .groupBy { it.track.artist.substringBefore(',').trim() }
+            .entries.sortedByDescending { e -> e.value.sumOf { it.count } }
+            .take(12)
+            .map { e -> e.key to Library.artwork(e.value.maxByOrNull { it.count }!!.track) }
+    }
+    val shownPopular = if (expanded) home.popular else home.popular.take(10)
 
-    LazyColumn(Modifier.fillMaxSize().statusBarsPadding(), contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp)) {
+    LazyColumn(
+        Modifier.fillMaxSize().statusBarsPadding(),
+        state = listState,
+        contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp),
+    ) {
         item {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(greeting, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
@@ -81,32 +112,67 @@ fun HomeScreen(vm: MainViewModel, onExplore: (String) -> Unit) {
             item { CardRow(recent) { i -> vm.player.play(recent, i) } }
         }
 
+        home.similar.forEach { row ->
+            item { SectionHeader(row.title) }
+            item { CardRow(row.tracks) { i -> vm.player.play(row.tracks, i) } }
+        }
+
+        if (favArtists.size >= 2) {
+            item { SectionHeader("Artis favoritmu") }
+            item { ArtistRow(favArtists, onExplore) }
+        }
+
         item {
             SectionHeader(if (home.region.isBlank()) "Populer di dunia" else "Populer di ${home.region}") {
-                Pill("Dunia", home.global, { vm.setGlobal(!home.global) }, icon = Icons.Rounded.Whatshot)
+                Pill("Dunia", home.global, { vm.setGlobal(!home.global) })
             }
         }
         when {
             home.popular.isNotEmpty() -> {
-                itemsIndexed(home.popular.take(10)) { i, t ->
+                itemsIndexed(shownPopular) { i, t ->
                     TrackRow(t, vm, onClick = { vm.player.play(home.popular, i) }, index = i)
                 }
                 item { PlayAllRow(home.popular, vm, showDownload = false) }
+                if (home.popular.size > 10) item {
+                    TextButton(onClick = { expanded = !expanded }, modifier = Modifier.padding(start = 8.dp)) {
+                        Text(if (expanded) "Ringkas" else "Lihat semua", color = Accent)
+                    }
+                }
             }
             home.popularLoading -> items(4) { SkeletonRow() }
             home.popularFailed -> item {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                    Hint("Tangga lagu belum bisa dimuat. Periksa koneksi internet.")
-                    TextButton(onClick = { vm.loadPopular(force = true) }) { Text("Coba lagi", color = Accent) }
+                TextButton(onClick = { vm.loadPopular(force = true) }, modifier = Modifier.padding(horizontal = 8.dp)) {
+                    Text("Tidak bisa memuat. Coba lagi", color = TextLo)
                 }
             }
         }
 
-        if (home.similar.isNotEmpty()) {
-            item { SectionHeader(home.similarTitle) }
-            item { CardRow(home.similar) { i -> vm.player.play(home.similar, i) } }
-        } else if (history.isEmpty() && liked.isEmpty()) {
-            item { Hint("Putar atau sukai beberapa lagu. Rekomendasi “mirip yang kamu dengar” akan muncul di sini.") }
+        if (artists.isNotEmpty()) {
+            item { SectionHeader("Artis populer") }
+            item { ArtistRow(artists.map { it.name to it.picture }, onExplore) }
+        }
+
+        genreRows.forEach { g ->
+            item(key = "g_${g.key}") { GenreSection(vm, g, rows[g.key], home.tick) }
+        }
+    }
+}
+
+/** Baris genre: skeleton saat memuat, tersembunyi bila gagal. Memuat hanya saat sudah mendekati layar. */
+@Composable
+private fun GenreSection(vm: MainViewModel, g: GenreRow, tracks: List<Track>?, tick: Int) {
+    LaunchedEffect(g.key, tick) { vm.ensureGenre(g.key, g.deezer, tick > 0) }
+    if (tracks == null) {
+        Column {
+            SectionHeader(g.label)
+            Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                repeat(3) { Box(Modifier.size(148.dp).glass(RoundedCornerShape(14.dp), 0.05f)) }
+            }
+        }
+    } else if (tracks.isNotEmpty()) {
+        Column {
+            SectionHeader(g.label)
+            CardRow(tracks) { i -> vm.player.play(tracks, i) }
         }
     }
 }
