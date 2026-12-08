@@ -41,8 +41,7 @@ jobs:
           fi
 
       - name: Build release APK
-        shell: bash
-        run: gradle assembleRelease --no-daemon --console=plain 2>&1 | tee build.log
+        run: gradle assembleRelease --no-daemon --console=plain
 
       - name: Rename APK
         run: |
@@ -62,20 +61,3 @@ jobs:
           name: Melodia build ${{ github.run_number }}
           body: "APK Melodia otomatis dari GitHub Actions."
           files: dist/Melodia.apk
-
-      - name: Laporan build (sementara)
-        if: always()
-        shell: bash
-        run: |
-          {
-            echo "sha=$GITHUB_SHA status=${{ job.status }}"
-            if [ -f build.log ]; then grep -E "^e: |error:|What went wrong|Execution failed" -A2 build.log | head -150 || true; fi
-          } > /tmp/report.txt
-          git config user.name ci
-          git config user.email ci@users.noreply.github.com
-          git checkout --orphan ci-log
-          git rm -rf --quiet .
-          cp /tmp/report.txt report.txt
-          git add report.txt
-          git commit --quiet -m "report $GITHUB_SHA"
-          git push --force origin ci-log
