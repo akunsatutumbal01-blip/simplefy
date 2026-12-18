@@ -3,8 +3,12 @@
 package com.melodia.player.ui
 
 import android.Manifest
+import android.app.Activity
+import android.app.RecoverableSecurityException
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -28,6 +32,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.melodia.player.data.Library
+import com.melodia.player.data.LocalMedia
 import com.melodia.player.data.Playlist
 import com.melodia.player.data.Track
 
@@ -80,11 +85,18 @@ fun LibraryScreen(vm: MainViewModel, openPlaylistId: String?, onOpenPlaylist: (S
 private fun TrackList(
     vm: MainViewModel, tracks: List<Track>, emptyTitle: String,
     icon: ImageVector, showDownload: Boolean = true,
+    onRename: ((Track) -> Unit)? = null, onDelete: ((Track) -> Unit)? = null,
 ) {
     if (tracks.isEmpty()) { EmptyState(icon, emptyTitle); return }
     LazyColumn(Modifier.fillMaxSize()) {
         item { PlayAllRow(tracks, vm, showDownload) }
-        itemsIndexed(tracks, key = { _, t -> t.id }) { i, t -> TrackRow(t, vm, onClick = { vm.player.play(tracks, i) }) }
+        itemsIndexed(tracks, key = { _, t -> t.id }) { i, t ->
+            TrackRow(
+                t, vm, onClick = { vm.player.play(tracks, i) },
+                onRename = onRename?.let { f -> { f(t) } },
+                onDelete = onDelete?.let { f -> { f(t) } },
+            )
+        }
     }
 }
 
@@ -128,7 +140,9 @@ private fun PlaylistDetail(vm: MainViewModel, id: String, onBack: () -> Unit) {
     val p: Playlist? = playlists.firstOrNull { it.id == id }
     var renaming by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
-    if (p == null) { onBack(); return }
+    // playlist hilang (mis. baru dihapus): kembali setelah komposisi, bukan di tengahnya
+    LaunchedEffect(p == null) { if (p == null) onBack() }
+    if (p == null) return
 
     if (renaming) TextInputDialog("Ubah nama", p.name, onDismiss = { renaming = false }) { Library.renamePlaylist(p.id, it); renaming = false }
     if (deleting) AlertDialog(
@@ -175,7 +189,75 @@ private fun LocalTab(vm: MainViewModel) {
     var granted by remember { mutableStateOf(ContextCompat.checkSelfPermission(ctx, perm) == android.content.pm.PackageManager.PERMISSION_GRANTED) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it; if (it) vm.scanLocal() }
     val tracks by vm.local.collectAsState()
+    var renaming by remember { mutableStateOf<Track?>(null) }
+    var deleting by remember { mutableStateOf<Track?>(null) } // konfirmasi sebelum API 30; di API 30+ dialog sistem sudah meminta persetujuan
+    var after by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
+        val work = after
+        after = null
+        if (r.resultCode == Activity.RESULT_OK && work != null) {
+            runCatching { work() }.onFailure { vm.toast("Gagal: ${it.message}") }
+        }
+    }
     LaunchedEffect(granted) { if (granted) vm.scanLocal() }
+
+    /** Jalankan [work] setelah akses sah: dialog sistem (API 30+), RecoverableSecurityException (API 29), atau langsung. */
+    fun withAccess(uri: Uri, delete: Boolean, work: () -> Unit) {
+        val sender = LocalMedia.consent(ctx, uri, delete)
+        if (sender != null) {
+            after = work
+            consent.launch(IntentSenderRequest.Builder(sender).build())
+            return
+        }
+        try {
+            work()
+        } catch (e: SecurityException) {
+            val s = if (Build.VERSION.SDK_INT >= 29 && e is RecoverableSecurityException) e.userAction.actionIntent.intentSender else null
+            if (s != null) {
+                after = work
+                consent.launch(IntentSenderRequest.Builder(s).build())
+            } else vm.toast("Tidak diizinkan mengubah file ini")
+        }
+    }
+
+    fun rename(t: Track, name: String) {
+        val uri = Uri.parse(t.localUri)
+        withAccess(uri, false) {
+            val title = LocalMedia.rename(ctx, uri, name)
+            if (title == null) vm.toast("Gagal mengubah nama") else {
+                Library.renameLocal(t.id, title)
+                vm.scanLocal()
+                vm.toast("Nama diubah")
+            }
+        }
+    }
+
+    fun delete(t: Track) {
+        val uri = Uri.parse(t.localUri)
+        val done = {
+            Library.forgetTrack(t.id)
+            vm.scanLocal()
+            vm.toast("Lagu dihapus")
+        }
+        if (Build.VERSION.SDK_INT >= 30) withAccess(uri, true, done) // file dihapus sistem setelah disetujui
+        else withAccess(uri, true) { if (LocalMedia.delete(ctx, uri)) done() else vm.toast("Gagal menghapus") }
+    }
+
+    renaming?.let { t ->
+        TextInputDialog("Ubah nama", t.title, onDismiss = { renaming = null }) { name ->
+            renaming = null
+            if (name.isNotBlank()) rename(t, name)
+        }
+    }
+    deleting?.let { t ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("Hapus lagu?") },
+            text = { Text("\"${t.title}\" dihapus permanen dari perangkat.") },
+            confirmButton = { TextButton(onClick = { deleting = null; delete(t) }) { Text("Hapus", color = Bad) } },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Batal") } },
+        )
+    }
 
     if (!granted) {
         Column(Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
@@ -183,5 +265,9 @@ private fun LocalTab(vm: MainViewModel) {
             Spacer(Modifier.size(16.dp))
             Button(onClick = { launcher.launch(perm) }) { Text("Izinkan akses musik") }
         }
-    } else TrackList(vm, tracks, "Tidak ada musik di perangkat", Icons.Rounded.PhoneAndroid, showDownload = false)
+    } else TrackList(
+        vm, tracks, "Tidak ada musik di perangkat", Icons.Rounded.PhoneAndroid, showDownload = false,
+        onRename = { renaming = it },
+        onDelete = { if (Build.VERSION.SDK_INT >= 30) delete(it) else deleting = it },
+    )
 }

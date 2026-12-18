@@ -12,8 +12,8 @@ android {
         applicationId = "com.simplefy.player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 4
+        versionName = "1.2.1"
     }
 
     // Keystore dibuat oleh GitHub Actions (disimpan di cache), atau dari secret KEYSTORE_B64; tidak disimpan di repo.

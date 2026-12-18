@@ -299,6 +299,7 @@ private fun QueuePanel(vm: MainViewModel, ui: PlayerUi) {
 @Composable
 private fun LyricsPanel(t: Track, pos: Long) {
     val res by produceState(initialValue = false to (null as Lyrics?), t.id) {
+        value = false to null // ganti lagu: buang lirik lagu sebelumnya selagi memuat
         value = true to withContext(Dispatchers.IO) { runCatching { LyricsApi.get(t) }.getOrNull() }
     }
     val (done, lyr) = res

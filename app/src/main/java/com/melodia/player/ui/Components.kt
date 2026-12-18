@@ -169,7 +169,7 @@ fun ArtistRow(items: List<Pair<String, Any?>>, onClick: (String) -> Unit) {
     }
 }
 
-/** Baris lagu + menu aksi. */
+/** Baris lagu + menu aksi. [onRename] / [onDelete] hanya diisi untuk lagu di perangkat. */
 @Composable
 fun TrackRow(
     track: Track,
@@ -178,6 +178,8 @@ fun TrackRow(
     modifier: Modifier = Modifier,
     playlistId: String? = null,
     index: Int? = null,
+    onRename: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null,
 ) {
     val ctx = LocalContext.current
     val downloads by Library.downloads.collectAsState()
@@ -237,6 +239,8 @@ fun TrackRow(
                     if (isDownloaded) MenuItem("Hapus unduhan", Icons.Rounded.Delete) { menu = false; vm.removeDownload(track) }
                     else MenuItem("Unduh (offline)", Icons.Rounded.FileDownload) { menu = false; vm.download(track) }
                 }
+                if (onRename != null) MenuItem("Ubah nama", Icons.Rounded.Edit) { menu = false; onRename() }
+                if (onDelete != null) MenuItem("Hapus dari perangkat", Icons.Rounded.Delete) { menu = false; onDelete() }
                 if (playlistId != null) {
                     MenuItem("Hapus dari playlist", Icons.Rounded.Delete) { menu = false; Library.removeFromPlaylist(playlistId, track.id) }
                 }
@@ -317,7 +321,7 @@ fun AddToPlaylistDialog(tracks: List<Track>, onDismiss: () -> Unit, onDone: (Str
     )
 }
 
-/** Baris aksi daftar lagu: jumlah, unduh semua, acak, dan tombol putar bulat ala Spotify. */
+/** Baris aksi daftar lagu: jumlah, unduh semua, acak (berputar tanpa henti), dan tombol putar bulat ala Spotify. */
 @Composable
 fun PlayAllRow(tracks: List<Track>, vm: MainViewModel, showDownload: Boolean = true) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -327,7 +331,7 @@ fun PlayAllRow(tracks: List<Track>, vm: MainViewModel, showDownload: Boolean = t
                 Icon(Icons.Rounded.FileDownload, "Unduh semua", tint = TextLo)
             }
         }
-        IconButton(onClick = { vm.player.play(tracks.shuffled(), 0, false) }, enabled = tracks.isNotEmpty()) {
+        IconButton(onClick = { vm.player.play(tracks, 0, true) }, enabled = tracks.isNotEmpty()) {
             Icon(Icons.Rounded.Shuffle, "Acak", tint = TextLo)
         }
         Box(
