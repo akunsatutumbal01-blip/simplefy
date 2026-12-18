@@ -30,7 +30,7 @@ object Library {
         cacheDir = File(ctx.cacheDir, "home").apply { mkdirs() }
         file = File(ctx.filesDir, "library.json")
         if (!file.exists()) return
-        runCatching {
+        val ok = runCatching {
             val o = JSONObject(file.readText())
             playlists.value = o.optJSONArray("playlists").toList { Playlist.fromJson(it) }
             liked.value = o.optJSONArray("liked").toList { Track.fromJson(it) }
@@ -40,7 +40,9 @@ object Library {
             runCatching { history.value = o.optJSONArray("history").toList { PlayRecord.fromJson(it) } }
             val s = o.optJSONArray("searches")
             searches.value = if (s == null) emptyList() else (0 until s.length()).map { s.getString(it) }
-        }
+        }.isSuccess
+        // file rusak: simpan salinan sebelum tersimpan ulang agar playlist tidak hilang permanen
+        if (!ok) runCatching { file.copyTo(File(file.parentFile, "library.json.bak"), overwrite = true) }
     }
 
     private fun <T> JSONArray?.toList(f: (JSONObject) -> T): List<T> =
@@ -54,7 +56,17 @@ object Library {
             .put("history", JSONArray().also { a -> history.value.forEach { a.put(it.toJson()) } })
             .put("searches", JSONArray().also { a -> searches.value.forEach { a.put(it) } })
             .toString()
-        io.execute { runCatching { file.writeText(snapshot) } }
+        io.execute {
+            // tulis ke file sementara lalu ganti: aplikasi mati di tengah penulisan tidak merusak data
+            runCatching {
+                val tmp = File(file.parentFile, "library.json.tmp")
+                tmp.writeText(snapshot)
+                if (!tmp.renameTo(file)) {
+                    file.writeText(snapshot)
+                    tmp.delete()
+                }
+            }
+        }
     }
 
     // ---- file helpers
@@ -112,6 +124,24 @@ object Library {
 
     fun clearSearches() {
         searches.value = emptyList()
+        persist()
+    }
+
+    // ---- lagu perangkat yang dihapus / diganti namanya
+    /** Buang lagu dari favorit, semua playlist, dan riwayat (filenya sudah dihapus). */
+    fun forgetTrack(id: String) {
+        liked.update { l -> l.filterNot { it.id == id } }
+        playlists.update { l -> l.map { p -> p.copy(tracks = p.tracks.filterNot { it.id == id }) } }
+        history.update { l -> l.filterNot { it.track.id == id } }
+        persist()
+    }
+
+    /** Samakan judul lagu perangkat di favorit, playlist, dan riwayat setelah diganti namanya. */
+    fun renameLocal(id: String, title: String) {
+        fun Track.fix() = if (this.id == id) copy(title = title) else this
+        liked.update { l -> l.map { it.fix() } }
+        playlists.update { l -> l.map { p -> p.copy(tracks = p.tracks.map { it.fix() }) } }
+        history.update { l -> l.map { it.copy(track = it.track.fix()) } }
         persist()
     }
 

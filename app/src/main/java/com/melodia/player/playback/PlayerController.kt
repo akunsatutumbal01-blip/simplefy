@@ -133,12 +133,28 @@ class PlayerController(private val ctx: Context) {
         arm(ui.value)
     }
 
+    // ---- acak: selalu berputar tanpa henti (ulang-semua otomatis), dikembalikan saat acak dimatikan
+    private var repeatAuto = false
+
+    private fun setShuffle(c: MediaController, on: Boolean) {
+        c.shuffleModeEnabled = on
+        if (on && c.repeatMode == Player.REPEAT_MODE_OFF) {
+            c.repeatMode = Player.REPEAT_MODE_ALL
+            repeatAuto = true
+        } else if (!on && repeatAuto) {
+            c.repeatMode = Player.REPEAT_MODE_OFF
+            repeatAuto = false
+        }
+    }
+
     // ---- perintah
     fun play(tracks: List<Track>, startIndex: Int = 0, shuffle: Boolean = false) {
         if (tracks.isEmpty()) return
+        // mode acak: lagu pertama juga dipilih acak
+        val start = if (shuffle) tracks.indices.random() else startIndex.coerceIn(0, tracks.lastIndex)
         withController { c ->
-            c.setMediaItems(tracks.map { toItem(it) }, startIndex.coerceIn(0, tracks.lastIndex), 0L)
-            c.shuffleModeEnabled = shuffle
+            c.setMediaItems(tracks.map { toItem(it) }, start, 0L)
+            setShuffle(c, shuffle)
             c.prepare()
             c.play()
         }
@@ -153,18 +169,32 @@ class PlayerController(private val ctx: Context) {
         if (c.mediaItemCount == 0) { c.setMediaItem(toItem(t)); c.prepare(); c.play() } else c.addMediaItem(toItem(t))
     }
 
-    fun toggle() = withController { if (it.isPlaying) it.pause() else { if (it.playbackState == Player.STATE_IDLE) it.prepare(); it.play() } }
+    fun toggle() = withController {
+        if (it.isPlaying) it.pause() else {
+            when (it.playbackState) {
+                Player.STATE_IDLE -> it.prepare()
+                Player.STATE_ENDED -> it.seekToDefaultPosition() // setelah lagu terakhir selesai, putar lagi dari awal
+            }
+            it.play()
+        }
+    }
+
     fun next() = withController { it.seekToNextMediaItem() }
     fun previous() = withController { if (it.currentPosition > 4000) it.seekTo(0) else it.seekToPreviousMediaItem() }
     fun seekTo(ms: Long) = withController { it.seekTo(ms) }
-    fun skipTo(index: Int) = withController { it.seekTo(index, 0L); it.play() }
+    fun skipTo(index: Int) = withController {
+        it.seekTo(index, 0L)
+        if (it.playbackState == Player.STATE_IDLE) it.prepare()
+        it.play()
+    }
     fun removeAt(index: Int) = withController { if (index in 0 until it.mediaItemCount) it.removeMediaItem(index) }
-    fun toggleShuffle() = withController { it.shuffleModeEnabled = !it.shuffleModeEnabled }
+    fun toggleShuffle() = withController { setShuffle(it, !it.shuffleModeEnabled) }
     fun cycleRepeat() = withController {
+        repeatAuto = false
         it.repeatMode = when (it.repeatMode) {
             Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
             Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
-            else -> Player.REPEAT_MODE_OFF
+            else -> if (it.shuffleModeEnabled) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF // acak tidak boleh berhenti
         }
     }
 

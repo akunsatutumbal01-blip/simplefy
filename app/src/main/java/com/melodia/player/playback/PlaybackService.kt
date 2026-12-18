@@ -15,6 +15,7 @@ import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.ShuffleOrder
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.google.common.util.concurrent.Futures
@@ -32,6 +33,7 @@ class PlaybackService : MediaSessionService() {
 
     private var session: MediaSession? = null
     private var retriedId: String? = null
+    private var errors = 0
 
     override fun onCreate() {
         super.onCreate()
@@ -70,9 +72,25 @@ class PlaybackService : MediaSessionService() {
         player.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 retriedId = null
+                // Mode acak: tiap siklus kembali ke awal, acak ulang urutannya supaya putaran berikutnya tidak sama.
+                if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED &&
+                    player.shuffleModeEnabled && player.mediaItemCount > 2 &&
+                    player.currentMediaItemIndex == player.currentTimeline.getFirstWindowIndex(true)
+                ) {
+                    player.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(player.mediaItemCount, System.nanoTime()))
+                }
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying) errors = 0
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                // Ulang-semua bisa berputar tanpa henti bila semua lagu gagal (mis. offline): berhenti setelah 5 galat beruntun
+                if (++errors > 5) {
+                    player.pause()
+                    return
+                }
                 val item = player.currentMediaItem
                 val id = item?.mediaId
                 val online = item?.localConfiguration?.uri?.scheme == "melodia"
